@@ -1,8 +1,14 @@
 name: build
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -29,12 +35,54 @@ jobs:
           echo "sdkmanager: $SDKM"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           "$SDKM" "build-tools;34.0.0" "platforms;android-34" "platforms;android-16"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      # Tags are published for real, so they must be signed with the project key:
+      # a throwaway CI key would produce an APK that cannot update an existing install.
+      - name: project keystore (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+        run: |
+          set -e
+          test -n "$KS_B64" || { echo "::error::secret KS_B64 is not set"; exit 1; }
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          chmod 600 "$RUNNER_TEMP/release.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass android > /dev/null
+          echo "KS=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
       - name: build
         run: |
+          set -e
           chmod +x build.sh
           ./build.sh
+
+      - name: verify what is about to be published
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -e
+          APK=$(ls immich-frame-*.apk | head -1)
+          VER=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+          echo "apk=$APK tag=$GITHUB_REF_NAME versionName=$VER"
+          test "v$VER" = "$GITHUB_REF_NAME" || { echo "::error::tag $GITHUB_REF_NAME does not match versionName $VER"; exit 1; }
+          DIGEST=$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          echo "signing cert: $DIGEST"
+          test "$DIGEST" = "a58455db09d069d6996981d81ccd3844aeb2727f73c5285999263177e679949c" || { echo "::error::APK is not signed with the project key"; exit 1; }
+
       - uses: actions/upload-artifact@v4
         with:
           name: immich-retro-frame-apk
           path: "*.apk"
           if-no-files-found: error
+
+      - name: publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          APK=$(ls immich-frame-*.apk | head -1)
+          gh release create "$GITHUB_REF_NAME" "$APK" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Built by CI and signed with the project key, so adb install -r updates an existing install in place." \
+            || gh release upload "$GITHUB_REF_NAME" "$APK" --clobber
