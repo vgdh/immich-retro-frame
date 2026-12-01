@@ -14,6 +14,9 @@ Built for hardware that modern web-based frames refuse to run on: the reference 
 
 - **Album-scoped slideshow** - random photos from one Immich album, not the whole library
 - **Full-bleed display** - explicit crop matrix (`ScaleType.MATRIX`), no letterboxing
+- **Two-up for tall photos** - a portrait photo on a wide frame leaves a third of the
+  screen black, so it is paired with another portrait: side by side, or stacked when the
+  frame is tall. Off when "fill / crop" is on, since cropping already fills the screen
 - **Crossfade** between photos, configurable interval (default 5 s)
 - **On-device settings** - server address, API key, album picker, interval, fill/crop, autostart
 - **Autostart after boot** via `BOOT_COMPLETED`
@@ -109,6 +112,10 @@ keep the `http://` LAN address, which is still supported. A bare host without a 
   (returns library-wide photos) on newer servers; a bogus album inside `filter` answers
   `400 Not found or no album.read access`.
 - Previews: `GET /api/assets/{id}/thumbnail?size=preview`.
+- `POST /api/search/random` with `withExif: true` returns each hit's `exifImageWidth` /
+  `exifImageHeight`, which is how a portrait pair is chosen before any JPEG is fetched.
+  Those dimensions are the *sensor* size, so EXIF orientation 5-8 means swapping them -
+  the preview thumbnail is already rotated.
 - Album contents can also be walked with `GET /api/timeline/buckets?albumId=` and
   `GET /api/timeline/bucket?timeBucket=YYYY-MM-01&albumId=` (column-oriented JSON).
 - Verified against Immich 3.4.2.
@@ -120,7 +127,7 @@ AndroidManifest.xml         package com.vitaly.immichframe, minSdk 16, cleartext
 build.sh                    aapt2 -> javac (android-16 bootclasspath) -> d8 -> zipalign -> apksigner
 src/com/vitaly/immichframe/
   MainActivity.java         fullscreen + keyguard flags, toolbar, settings entry
-  SlideshowEngine.java      fetch loop, bitmap cache, crossfade, crop matrix
+  SlideshowEngine.java      fetch/plan loop, bitmap cache, two-up compose, crossfade
   Immich.java               HttpURLConnection client, error mapping
   SettingsScreen.java       single-screen settings form
   Cfg.java                  SharedPreferences helpers

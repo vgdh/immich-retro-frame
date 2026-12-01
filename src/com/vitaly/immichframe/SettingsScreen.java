@@ -285,7 +285,7 @@ public class SettingsScreen {
                     Immich api = api();
                     String pong = api.ping();
                     int n = api.albums().size();
-                    int random = api.randomIds(1, null).size();
+                    int random = api.random(1, null).size();
                     setStatus("OK - ping " + pong.trim() + ", " + n + " albums, random search works"
                             + (random == 0 ? " (no photos!)" : ""), random > 0);
                 } catch (Exception e) {

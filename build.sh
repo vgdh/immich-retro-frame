@@ -6,8 +6,8 @@ set -e
 
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 if [ -z "$SDK" ]; then
-    for c in "$HOME/Android/Sdk" /usr/lib/android-sdk /opt/android-sdk; do
-        [ -d "$c" ] && SDK="$c" && break
+    for c in "$HOME/Android/Sdk" "$HOME/.hermes/toolchain/android-sdk" /usr/lib/android-sdk /opt/android-sdk; do
+        [ -x "$c/build-tools/34.0.0/aapt2" ] && SDK="$c" && break
     done
 fi
 if [ -z "$SDK" ]; then

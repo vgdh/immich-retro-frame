@@ -2,7 +2,9 @@ package com.vitaly.immichframe;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
@@ -13,6 +15,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -26,6 +29,8 @@ public class SlideshowEngine {
     private static final int MIN_INTERVAL_MS = 2000;
     /** Consecutive transient failures before the screen admits something is wrong. */
     private static final int SHOW_AFTER = 3;
+    /** Candidates fetched per round: enough to find a pair even in a mixed album. */
+    private static final int POOL = 24;
 
     public interface Listener {
         void onError(String msg);
@@ -226,16 +231,26 @@ public class SlideshowEngine {
                 }
             }
             try {
-                List<String> ids = api.randomIds(12, albumId);
-                if (ids.isEmpty()) {
+                List<Immich.Asset> cands = api.random(POOL, albumId);
+                if (cands.isEmpty()) {
                     throw new Immich.Http(0, "no photos in this album");
                 }
-                for (int i = 0; i < ids.size() && running; i++) {
-                    byte[] raw = api.preview(ids.get(i));
-                    Bitmap bm = decode(raw);
+                List<int[]> frames = plan(cands);
+                Log.i(TAG, "round: " + cands.size() + " candidates -> " + frames.size()
+                        + " frames at " + viewW() + "x" + viewH());
+                for (int f = 0; f < frames.size() && running; f++) {
+                    int[] pick = frames.get(f);
+                    Bitmap bm;
+                    if (pick.length == 2) {
+                        bm = pair(cands.get(pick[0]), cands.get(pick[1]));
+                    } else {
+                        bm = decode(api.preview(cands.get(pick[0]).id), viewW(), viewH());
+                    }
                     if (bm == null) {
                         continue;
                     }
+                    Log.i(TAG, "frame " + (pick.length == 2 ? "pair" : "single") + " "
+                            + bm.getWidth() + "x" + bm.getHeight());
                     boolean kept = false;
                     synchronized (lock) {
                         if (running && cache.size() < PREFETCH) {
@@ -329,7 +344,121 @@ public class SlideshowEngine {
         });
     }
 
+    /** Screen size in the orientation the frame is actually using. */
+    private int viewW() {
+        int w = views[0].getWidth();
+        return w > 0 ? w : targetW;
+    }
+
+    private int viewH() {
+        int h = views[0].getHeight();
+        return h > 0 ? h : targetH;
+    }
+
+    /**
+     * Decide what the next frames look like before anything is downloaded: a photo whose
+     * orientation fights the frame gets a partner, everything else stands alone.
+     */
+    private List<int[]> plan(List<Immich.Asset> cands) {
+        boolean[] used = new boolean[cands.size()];
+        List<int[]> frames = new ArrayList<int[]>();
+        for (int i = 0; i < cands.size(); i++) {
+            if (used[i]) {
+                continue;
+            }
+            used[i] = true;
+            int j = pairWanted(cands.get(i)) ? partner(cands, used, i) : -1;
+            if (j >= 0) {
+                used[j] = true;
+                frames.add(new int[]{i, j});
+            } else {
+                frames.add(new int[]{i});
+            }
+        }
+        return frames;
+    }
+
+    /**
+     * A photo is worth pairing when it is tall on a wide frame (or wide on a tall
+     * frame) and nothing is being cropped to fill the screen anyway.
+     */
+    private boolean pairWanted(Immich.Asset a) {
+        if (fill || a == null || !a.sized()) {
+            return false;
+        }
+        int w = viewW(), h = viewH();
+        if (w <= 0 || h <= 0) {
+            return false;
+        }
+        return (w > h) != (a.w > a.h);
+    }
+
+    private int partner(List<Immich.Asset> cands, boolean[] used, int from) {
+        for (int j = from + 1; j < cands.size(); j++) {
+            if (!used[j] && pairWanted(cands.get(j))) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    /** Download both photos at half width and compose them into a single frame. */
+    private Bitmap pair(Immich.Asset a, Immich.Asset b) throws java.io.IOException {
+        Bitmap x = decode(api.preview(a.id), viewW() / 2, viewH());
+        if (x == null) {
+            return null;
+        }
+        Bitmap y = decode(api.preview(b.id), viewW() / 2, viewH());
+        if (y == null) {
+            recycle(x);
+            return null;
+        }
+        Bitmap out = compose(x, y);
+        recycle(x);
+        recycle(y);
+        return out;
+    }
+
+    /** Draw two photos into one screen-sized bitmap: two columns, or two rows. */
+    private Bitmap compose(Bitmap a, Bitmap b) {
+        int w = viewW(), h = viewH();
+        if (w <= 0 || h <= 0) {
+            return null;
+        }
+        Bitmap out;
+        try {
+            out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        } catch (OutOfMemoryError e) {
+            Log.w(TAG, "OOM composing " + w + "x" + h);
+            return null;
+        }
+        Canvas c = new Canvas(out);
+        c.drawColor(0xFF000000);
+        boolean columns = w >= h;
+        int slotW = columns ? w / 2 : w;
+        int slotH = columns ? h : h / 2;
+        drawFit(c, a, 0, 0, slotW, slotH);
+        drawFit(c, b, columns ? slotW : 0, columns ? 0 : slotH, slotW, slotH);
+        Log.i(TAG, "paired " + a.getWidth() + "x" + a.getHeight() + " + "
+                + b.getWidth() + "x" + b.getHeight() + " -> " + w + "x" + h);
+        return out;
+    }
+
+    private static void drawFit(Canvas c, Bitmap bm, int left, int top, int w, int h) {
+        float s = Math.min((float) w / bm.getWidth(), (float) h / bm.getHeight());
+        int dw = Math.round(bm.getWidth() * s);
+        int dh = Math.round(bm.getHeight() * s);
+        int dl = left + (w - dw) / 2;
+        int dt = top + (h - dh) / 2;
+        c.drawBitmap(bm, null, new Rect(dl, dt, dl + dw, dt + dh), null);
+    }
+
     private Bitmap decode(byte[] raw) {
+        return decode(raw, targetW, targetH);
+    }
+
+    /** Decode with an explicit size budget; paired photos only need half the width. */
+    private Bitmap decode(byte[] raw, int maxW, int maxH) {
         BitmapFactory.Options probe = new BitmapFactory.Options();
         probe.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(raw, 0, raw.length, probe);
@@ -338,7 +467,7 @@ public class SlideshowEngine {
             return null;
         }
         int s = 1;
-        while ((probe.outWidth / (s * 2) >= targetW) || (probe.outHeight / (s * 2) >= targetH)) {
+        while ((probe.outWidth / (s * 2) >= maxW) || (probe.outHeight / (s * 2) >= maxH)) {
             s *= 2;
         }
         BitmapFactory.Options o = new BitmapFactory.Options();

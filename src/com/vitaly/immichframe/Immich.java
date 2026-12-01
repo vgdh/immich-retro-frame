@@ -201,34 +201,73 @@ public class Immich {
         }
     }
 
+    /** One random candidate: id plus its on-screen size (0 when the server omits it). */
+    public static final class Asset {
+        public final String id;
+        public final int w;
+        public final int h;
+
+        Asset(String id, int w, int h) {
+            this.id = id;
+            this.w = w;
+            this.h = h;
+        }
+
+        public boolean sized() {
+            return w > 0 && h > 0;
+        }
+    }
+
     /**
-     * POST /api/search/random -> random image asset ids.
+     * POST /api/search/random -> random image candidates with their display size.
      * Immich 3.x wants filters inside "filter"; 1.x used flat keys, hence the retry.
+     * exifImageWidth/Height are the sensor dimensions, so EXIF orientation 5-8 means
+     * they have to be swapped to match what the preview actually looks like.
      */
-    public List<String> randomIds(int size, String albumId) throws IOException {
+    public List<Asset> random(int size, String albumId) throws IOException {
         String filter = albumId == null || albumId.length() == 0
                 ? "{\"type\":{\"eq\":\"IMAGE\"}}"
                 : "{\"type\":{\"eq\":\"IMAGE\"},\"albumIds\":{\"any\":[\"" + albumId + "\"]}}";
-        String modern = "{\"size\":" + size + ",\"filter\":" + filter + "}";
+        String modern = "{\"size\":" + size + ",\"withExif\":true,\"filter\":" + filter + "}";
         String body;
         try {
             body = post("/api/search/random", modern);
         } catch (Http e) {
             String flat = albumId == null || albumId.length() == 0
-                    ? "{\"size\":" + size + ",\"type\":\"IMAGE\"}"
-                    : "{\"size\":" + size + ",\"type\":\"IMAGE\",\"albumIds\":[\"" + albumId + "\"]}";
+                    ? "{\"size\":" + size + ",\"withExif\":true,\"type\":\"IMAGE\"}"
+                    : "{\"size\":" + size + ",\"withExif\":true,\"type\":\"IMAGE\",\"albumIds\":[\"" + albumId + "\"]}";
             body = post("/api/search/random", flat);
         }
         JSONArray arr = items(body);
-        List<String> ids = new ArrayList<String>();
+        List<Asset> out = new ArrayList<Asset>();
         try {
             for (int i = 0; i < arr.length(); i++) {
-                ids.add(arr.getJSONObject(i).getString("id"));
+                JSONObject o = arr.getJSONObject(i);
+                String id = o.getString("id");
+                JSONObject ex = o.optJSONObject("exifInfo");
+                int w = ex == null ? 0 : ex.optInt("exifImageWidth", 0);
+                int h = ex == null ? 0 : ex.optInt("exifImageHeight", 0);
+                if (w > 0 && h > 0 && isRotated(ex.optString("orientation", ""))) {
+                    int t = w;
+                    w = h;
+                    h = t;
+                }
+                out.add(new Asset(id, w, h));
             }
         } catch (org.json.JSONException e) {
             throw new IOException("bad random response: " + e.getMessage());
         }
-        return ids;
+        return out;
+    }
+
+    /** EXIF orientations 5-8 store a rotated image, so width and height swap. */
+    private static boolean isRotated(String orientation) {
+        try {
+            int o = Integer.parseInt(orientation.trim());
+            return o >= 5 && o <= 8;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     /** GET /api/assets/{id}/thumbnail?size=preview -> JPEG bytes (1440px long side on 3.4.2). */
