@@ -56,6 +56,8 @@ public class SlideshowEngine {
     private final ImageView[] views = new ImageView[2];
     private final Bitmap[] bits = new Bitmap[2];
     private int front = 0;
+    /** Bumped by every show(); a pending fade cleanup clears its view only if no newer frame took over. */
+    private int fadeGen = 0;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Object lock = new Object();
@@ -351,9 +353,14 @@ public class SlideshowEngine {
         AlphaAnimation a = new AlphaAnimation(0f, 1f);
         a.setDuration(FADE_MS);
         to.startAnimation(a);
+        // Two frames inside one fade: the target view of the first show is the outgoing view
+        // of this one, so a blind cleanup would wipe the newer image and leave a black screen.
+        final int myGen = ++fadeGen;
         ui.postDelayed(new Runnable() {
             public void run() {
-                from.setImageDrawable(null);
+                if (myGen == fadeGen) {
+                    from.setImageDrawable(null);
+                }
                 recycle(old);
             }
         }, FADE_MS + 150);
