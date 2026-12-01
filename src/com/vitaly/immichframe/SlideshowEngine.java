@@ -24,6 +24,8 @@ public class SlideshowEngine {
     private static final int PREFETCH = 2;
     private static final int FADE_MS = 800;
     private static final int MIN_INTERVAL_MS = 2000;
+    /** Consecutive transient failures before the screen admits something is wrong. */
+    private static final int SHOW_AFTER = 3;
 
     public interface Listener {
         void onError(String msg);
@@ -209,6 +211,7 @@ public class SlideshowEngine {
     /** Worker thread: keeps up to PREFETCH decoded bitmaps ready. */
     private void produce() {
         int backoff = 0;
+        int fails = 0;
         while (running) {
             synchronized (lock) {
                 while (running && cache.size() >= PREFETCH) {
@@ -245,8 +248,9 @@ public class SlideshowEngine {
                         recycle(bm);
                         break;
                     }
-                    if (backoff > 0) {
+                    if (backoff > 0 || fails > 0) {
                         backoff = 0;
+                        fails = 0;
                         notifyError(null);
                     }
                 }
@@ -254,15 +258,35 @@ public class SlideshowEngine {
                 if (!running) {
                     return;
                 }
-                backoff = backoff == 0 ? 5000 : Math.min(backoff * 2, 60000);
-                notifyError(describe(e) + " - retry " + (backoff / 1000) + "s | hold the screen for settings");
+                fails++;
+                boolean hard = isHard(e);
+                long wait;
+                if (!hard && fails < SHOW_AFTER) {
+                    // transient (dropped socket, timeout): the cache keeps playing, stay quiet
+                    backoff = 0;
+                    wait = 2000;
+                    Log.w(TAG, "transient failure " + fails + "/" + SHOW_AFTER + ": " + describe(e));
+                } else {
+                    backoff = backoff == 0 ? 5000 : Math.min(backoff * 2, 60000);
+                    wait = backoff;
+                    notifyError(describe(e) + " - retry " + (wait / 1000) + "s | hold the screen for settings");
+                }
                 try {
-                    Thread.sleep(backoff);
+                    Thread.sleep(wait);
                 } catch (InterruptedException ie) {
                     return;
                 }
             }
         }
+    }
+
+    /** Config errors are deterministic - a single failure is already the truth. */
+    private static boolean isHard(Exception e) {
+        if (e instanceof Immich.Http) {
+            int c = ((Immich.Http) e).code;
+            return c == 400 || c == 401 || c == 403 || c == 404;
+        }
+        return false;
     }
 
     private static String describe(Exception e) {

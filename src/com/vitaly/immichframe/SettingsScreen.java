@@ -71,8 +71,8 @@ public class SettingsScreen {
         e.setHint(hint);
         e.setText(value);
         e.setSingleLine(true);
-        e.setTextColor(0xFFFFFFFF);
-        e.setHintTextColor(0xFF777777);
+        e.setTextColor(0xFF000000);
+        e.setHintTextColor(0xFF808080);
         e.setTextSize(14);
         e.setInputType(inputType);
         return e;
