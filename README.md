@@ -48,6 +48,10 @@ compile error instead of a runtime crash on the phone. It generates `debug.keyst
 run (override with `KS=/path/to/key.jks`, store/key password `android`).
 Output: `immich-frame-<version>.apk`.
 
+Release APKs are signed with the project's own debug key so they update in place; the CI
+artifacts are signed with a throwaway key generated on each run, so treat them as test builds
+(uninstall before switching back to a release APK).
+
 Versioning: the major stays at **1** and only the minor iterates (1.8, 1.9, 1.10, ...);
 `versionCode` increments by one per build. Both are read from `AndroidManifest.xml`.
 
