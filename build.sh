@@ -46,6 +46,7 @@ echo "[2/5] aapt2 link (minSdk $MIN, targetSdk $TARGET)"
     --manifest "$HERE/AndroidManifest.xml" \
     --min-sdk-version "$MIN" --target-sdk-version "$TARGET" \
     --version-code "$VC" --version-name "$VN" \
+    -A "$HERE/assets" \
     --java "$OUT/gen" \
     -R "$OUT/res.zip" --auto-add-overlay
 

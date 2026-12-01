@@ -10,6 +10,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
+import javax.net.ssl.HttpsURLConnection;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -75,7 +76,12 @@ public class Immich {
     }
 
     private HttpURLConnection open(String path, String method) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(base + path).openConnection();
+        URL u = new URL(base + path);
+        HttpURLConnection c = (HttpURLConnection) u.openConnection();
+        if ("https".equals(u.getProtocol())) {
+            // 4.2 has no ISRG Root X1 and negotiates TLS 1.0 by default; both are handled there.
+            Tls.apply((HttpsURLConnection) c);
+        }
         c.setRequestMethod(method);
         c.setConnectTimeout(8000);
         c.setReadTimeout(25000);

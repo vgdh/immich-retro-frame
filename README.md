@@ -74,6 +74,26 @@ plain install drops the APK into `/mnt/asec/...` where the launcher never lists 
 - Settings: server, API key, **Load albums**, album, seconds per photo, fill screen, autostart.
 - After a reboot the screen must be woken once (power button); the app then keeps it on.
 
+## HTTPS
+
+Supported since 1.13 — the scheme in the server field decides, there is no separate toggle.
+
+`https://immich.example.com` works because of what old Android lacks, not because security was
+relaxed:
+
+- Android 4.2's CA store is frozen at 2012. It has no `ISRG Root X1`, so every Let's Encrypt
+  certificate fails with *Trust anchor for certification path not found*. The app ships
+  `assets/trust/isrg-root-x1.pem` and `isrg-root-x2.pem` and trusts them **in addition to** the
+  platform anchors (old private CAs keep working).
+- 4.2 negotiates TLS 1.0 by default; the app enables TLS 1.2 where the device supports it.
+- It fails closed: a host that is not chained to a known anchor is still rejected. Verified against
+  `self-signed.badssl.com` (rejected) and a Let's Encrypt host (accepted, photos downloaded over TLS).
+
+To trust your own CA, drop its PEM into `assets/trust/` and rebuild — no code change.
+Serving a TLS 1.3-only or ECDSA-only-modern profile will not handshake on this hardware; if in doubt
+keep the `http://` LAN address, which is still supported. A bare host without a scheme is treated as
+`http://`.
+
 ## How it talks to Immich
 
 - Auth: `x-api-key: <key>` on every request.

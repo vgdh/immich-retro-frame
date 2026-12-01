@@ -42,6 +42,7 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Tls.init(getApplicationContext());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // Draw above the keyguard so the frame is visible straight after boot / unlock.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED

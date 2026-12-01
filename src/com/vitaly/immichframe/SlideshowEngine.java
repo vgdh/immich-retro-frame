@@ -303,6 +303,12 @@ public class SlideshowEngine {
         if (e instanceof java.io.EOFException) {
             return "connection dropped";
         }
+        if (e instanceof javax.net.ssl.SSLException) {
+            String extra = Tls.problem();
+            return "TLS handshake failed"
+                    + (extra == null ? "" : " (" + extra + ")")
+                    + " - check the certificate or use http:// on a trusted LAN";
+        }
         String m = e.getMessage();
         String name = e.getClass().getSimpleName();
         return m == null || m.length() == 0 ? name : name + ": " + m;
