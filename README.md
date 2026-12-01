@@ -16,7 +16,11 @@ Built for hardware that modern web-based frames refuse to run on: the reference 
 - **Full-bleed display** - explicit crop matrix (`ScaleType.MATRIX`), no letterboxing
 - **Two-up for tall photos** - a portrait photo on a wide frame leaves a third of the
   screen black, so it is paired with another portrait: side by side, or stacked when the
-  frame is tall. Off when "fill / crop" is on, since cropping already fills the screen
+  frame is tall. The split follows each photo's aspect, so both lose the same fraction.
+- **Crop fills everything** - with "fill / crop" on, nothing is letterboxed: a lone
+  landscape is cropped to the frame (about a quarter off the top and bottom of a 4:3),
+  and a portrait pair is cropped into its two boxes (~26% of the height for 3:4 photos).
+  Turn it off to see every photo whole, with bars.
 - **Crossfade** between photos, configurable interval (default 5 s)
 - **On-device settings** - server address, API key, album picker, interval, fill/crop, autostart
 - **Autostart after boot** via `BOOT_COMPLETED`

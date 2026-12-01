@@ -347,12 +347,28 @@ public class SlideshowEngine {
     /** Screen size in the orientation the frame is actually using. */
     private int viewW() {
         int w = views[0].getWidth();
-        return w > 0 ? w : targetW;
+        if (w > 0) {
+            return w;
+        }
+        return screenWide() ? Math.max(targetW, targetH) : Math.min(targetW, targetH);
     }
 
     private int viewH() {
         int h = views[0].getHeight();
-        return h > 0 ? h : targetH;
+        if (h > 0) {
+            return h;
+        }
+        return screenWide() ? Math.min(targetW, targetH) : Math.max(targetW, targetH);
+    }
+
+    /** Orientation of the frame, known even before the ImageViews are laid out. */
+    private boolean screenWide() {
+        int w = views[0].getWidth(), h = views[0].getHeight();
+        if (w > 0 && h > 0) {
+            return w > h;
+        }
+        return host.getContext().getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
     }
 
     /**
@@ -383,14 +399,14 @@ public class SlideshowEngine {
      * frame) and nothing is being cropped to fill the screen anyway.
      */
     private boolean pairWanted(Immich.Asset a) {
-        if (fill || a == null || !a.sized()) {
+        if (a == null || !a.sized()) {
             return false;
         }
         int w = viewW(), h = viewH();
         if (w <= 0 || h <= 0) {
             return false;
         }
-        return (w > h) != (a.w > a.h);
+        return screenWide() != (a.w > a.h);
     }
 
     private int partner(List<Immich.Asset> cands, boolean[] used, int from) {
@@ -419,7 +435,11 @@ public class SlideshowEngine {
         return out;
     }
 
-    /** Draw two photos into one screen-sized bitmap: two columns, or two rows. */
+    /**
+     * Draw two photos into one screen-sized bitmap, split along the frame's long edge.
+     * With fill on, the split is proportional to each aspect and every box is covered, so
+     * the result has no black at all; both photos lose the same fraction to the crop.
+     */
     private Bitmap compose(Bitmap a, Bitmap b) {
         int w = viewW(), h = viewH();
         if (w <= 0 || h <= 0) {
@@ -435,23 +455,63 @@ public class SlideshowEngine {
         Canvas c = new Canvas(out);
         c.drawColor(0xFF000000);
         boolean columns = w >= h;
-        int slotW = columns ? w / 2 : w;
-        int slotH = columns ? h : h / 2;
-        drawFit(c, a, 0, 0, slotW, slotH);
-        drawFit(c, b, columns ? slotW : 0, columns ? 0 : slotH, slotW, slotH);
+        double ra = (double) a.getWidth() / a.getHeight();
+        double rb = (double) b.getWidth() / b.getHeight();
+        double[] bw = new double[2];
+        double[] bh = new double[2];
+        if (fill) {
+            // Boxes span the short axis; the long axis is split by aspect so that a 2:3
+            // and a 3:4 portrait are cropped by the same percentage.
+            double sa = columns ? ra : 1 / ra;
+            double sb = columns ? rb : 1 / rb;
+            int total = columns ? w : h;
+            int s1 = (int) Math.round(total * sa / (sa + sb));
+            int s2 = total - s1;
+            bw[0] = columns ? s1 : w;
+            bw[1] = columns ? s2 : w;
+            bh[0] = columns ? h : s1;
+            bh[1] = columns ? h : s2;
+        } else if (columns) {
+            // Fit: one common height so the pair lines up, then pack and centre.
+            double hh = Math.min(h, w / (ra + rb));
+            bw[0] = ra * hh;
+            bw[1] = rb * hh;
+            bh[0] = bh[1] = hh;
+        } else {
+            double k = Math.min(1.0, h / (w * (1 / ra + 1 / rb)));
+            bw[0] = bw[1] = w * k;
+            bh[0] = bw[0] / ra;
+            bh[1] = bw[1] / rb;
+        }
+        double long0 = columns ? bw[0] : bh[0];
+        double long1 = columns ? bw[1] : bh[1];
+        double start = ((columns ? w : h) - (long0 + long1)) / 2;
+        int x0 = columns ? (int) Math.round(start) : 0;
+        int y0 = columns ? 0 : (int) Math.round(start);
+        int x1 = columns ? (int) Math.round(start + long0) : 0;
+        int y1 = columns ? 0 : (int) Math.round(start + long0);
+        place(c, a, x0, y0, (int) Math.round(bw[0]), (int) Math.round(bh[0]));
+        place(c, b, x1, y1, (int) Math.round(bw[1]), (int) Math.round(bh[1]));
         Log.i(TAG, "paired " + a.getWidth() + "x" + a.getHeight() + " + "
-                + b.getWidth() + "x" + b.getHeight() + " -> " + w + "x" + h);
+                + b.getWidth() + "x" + b.getHeight() + " -> " + w + "x" + h
+                + (fill ? " crop" : " fit"));
         return out;
     }
 
-    private static void drawFit(Canvas c, Bitmap bm, int left, int top, int w, int h) {
-        float s = Math.min((float) w / bm.getWidth(), (float) h / bm.getHeight());
+    /** Draw one photo into its box, cropping or fitting, clipped so it cannot bleed over. */
+    private void place(Canvas c, Bitmap bm, int left, int top, int w, int h) {
+        int save = c.save();
+        c.clipRect(left, top, left + w, top + h);
+        float s = fill ? Math.max((float) w / bm.getWidth(), (float) h / bm.getHeight())
+                : Math.min((float) w / bm.getWidth(), (float) h / bm.getHeight());
         int dw = Math.round(bm.getWidth() * s);
         int dh = Math.round(bm.getHeight() * s);
         int dl = left + (w - dw) / 2;
         int dt = top + (h - dh) / 2;
         c.drawBitmap(bm, null, new Rect(dl, dt, dl + dw, dt + dh), null);
+        c.restoreToCount(save);
     }
+
 
     private Bitmap decode(byte[] raw) {
         return decode(raw, targetW, targetH);
@@ -459,6 +519,8 @@ public class SlideshowEngine {
 
     /** Decode with an explicit size budget; paired photos only need half the width. */
     private Bitmap decode(byte[] raw, int maxW, int maxH) {
+        maxW = Math.max(1, maxW);
+        maxH = Math.max(1, maxH);
         BitmapFactory.Options probe = new BitmapFactory.Options();
         probe.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(raw, 0, raw.length, probe);
