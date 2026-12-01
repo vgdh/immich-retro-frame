@@ -81,6 +81,10 @@ public class Immich {
         c.setReadTimeout(25000);
         c.setUseCaches(false);
         c.setInstanceFollowRedirects(false);
+        // Android 4.x keeps idle sockets in a pool while Node/Immich drops them after ~5 s,
+        // so a reused connection is already dead -> EOFException on read. One fresh socket
+        // per request costs nothing on a LAN and removes the whole failure class.
+        c.setRequestProperty("Connection", "close");
         c.setRequestProperty("x-api-key", key);
         c.setRequestProperty("User-Agent", "ImmichFrame/1.0");
         return c;
