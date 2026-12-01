@@ -1,5 +1,7 @@
 # Immich Retro Frame
 
+[![build](https://github.com/vgdh/immich-retro-frame/actions/workflows/build.yml/badge.svg)](https://github.com/vgdh/immich-retro-frame/actions/workflows/build.yml)
+
 Turn an **old Android phone into a photo frame** fed by your own [Immich](https://immich.app) server.
 
 No WebView, no kiosk mode, no device admin, no lock task. A small native app pulls album photos
