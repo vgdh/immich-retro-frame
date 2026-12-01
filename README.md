@@ -21,10 +21,21 @@ Built for hardware that modern web-based frames refuse to run on: the reference 
   landscape is cropped to the frame (about a quarter off the top and bottom of a 4:3),
   and a portrait pair is cropped into its two boxes (~26% of the height for 3:4 photos).
   Turn it off to see every photo whole, with bars.
+- **Pause and identify** - tap the middle of the frame: the slideshow stops and a bar
+  shows the file name and capture time of what is on screen (both names for a pair) with a
+  Settings button, so the photo you are looking at can be found in Immich. Tap the middle
+  again to carry on. Left third = previous photo, right third = next; back steps through a
+  40-photo history, so it returns exactly the photo that was on screen before. Long-press
+  still opens Settings.
 - **Crossfade** between photos, configurable interval (default 5 s)
 - **On-device settings** - server address, API key, album picker, interval, fill/crop, autostart
 - **Autostart after boot** via `BOOT_COMPLETED`
-- **Keeps the screen on** while it runs, and pushes through the 4.x swipe keyguard
+- **Locked landscape, keeps the screen on** - a photo frame should not rotate, and the
+  activity is pinned to landscape (`screenOrientation="landscape"`), which also stops the
+  first composite being composed for a portrait window on a cold start. It draws over the
+  4.x keyguard with `FLAG_SHOW_WHEN_LOCKED` and deliberately does *not* use
+  `FLAG_DISMISS_KEYGUARD`/`KeyguardLock`: on 4.x the window that dismisses the keyguard
+  swallows the dismissing touch, which made the first tap after a start do nothing.
 - **Offline-tolerant** - retries with an on-screen status instead of dying silently
 - ~46 KB APK, no dependencies beyond the Android framework
 

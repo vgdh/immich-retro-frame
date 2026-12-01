@@ -1,11 +1,12 @@
 package com.vitaly.immichframe;
 
 import android.app.Activity;
-import android.app.KeyguardManager;
 import android.os.Bundle;
 import android.os.Handler;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -15,7 +16,8 @@ import android.widget.TextView;
 
 /**
  * One activity, two screens: the slideshow and the settings form.
- * Slideshow is chrome-less; a tap reveals a thin bar with the Settings button.
+ * Slideshow is chrome-less: tap the middle to pause and see what is on screen (with the
+ * Settings button), tap the left or right third to step to the previous / next photo.
  */
 public class MainActivity extends Activity implements SlideshowEngine.Listener {
 
@@ -23,19 +25,19 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
     private FrameLayout showRoot;
     private LinearLayout bar;
     private TextView infoText;
+    private TextView subText;
     private TextView errText;
     private SlideshowEngine engine;
     private SettingsScreen settings;
     private boolean settingsOpen;
-    private KeyguardManager.KeyguardLock keyguardLock;
 
     private final Handler ui = new Handler();
+    private boolean longFired;
 
-    private final Runnable hideBar = new Runnable() {
+    private final Runnable longPress = new Runnable() {
         public void run() {
-            if (bar != null) {
-                bar.setVisibility(View.GONE);
-            }
+            longFired = true;
+            openSettings();
         }
     };
 
@@ -45,15 +47,14 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
         Tls.init(getApplicationContext());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // Draw above the keyguard so the frame is visible straight after boot / unlock.
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
-        // On 4.2 the swipe-to-unlock keyguard re-arms whenever the screen turns off,
-        // and it swallows taps meant for the frame. Hold a keyguard lock instead.
-        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
-        if (km != null) {
-            keyguardLock = km.newKeyguardLock("immichframe");
-            keyguardLock.disableKeyguard();
-        }
+        // Do NOT add FLAG_DISMISS_KEYGUARD: on 4.x the window that dismisses the keyguard
+        // swallows the dismissing touch, so the first tap on a sleeping frame did nothing.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+        // No KeyguardLock here: disableKeyguard() makes this window the keyguard
+        // dismisser, and on 4.2 the touching-down that dismisses the keyguard is
+        // swallowed - the first tap after boot did nothing. SHOW_WHEN_LOCKED alone
+        // keeps the keyguard underneath (never shown, since the window is opaque)
+        // and all touches come to the frame.
 
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
@@ -62,15 +63,37 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
         showRoot = new FrameLayout(this);
         showRoot.setBackgroundColor(0xFF000000);
         showRoot.setClickable(true);
-        showRoot.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                toggleBar();
-            }
-        });
-        showRoot.setOnLongClickListener(new View.OnLongClickListener() {
-            public boolean onLongClick(View v) {
-                openSettings();
-                return true;
+        showRoot.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private boolean moved;
+
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = e.getX();
+                        downY = e.getY();
+                        moved = false;
+                        longFired = false;
+                        ui.postDelayed(longPress, 700);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (Math.abs(e.getX() - downX) > dp(24) || Math.abs(e.getY() - downY) > dp(24)) {
+                            moved = true;
+                            ui.removeCallbacks(longPress);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        ui.removeCallbacks(longPress);
+                        if (!moved && !longFired) {
+                            tap(e.getX(), v.getWidth());
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        ui.removeCallbacks(longPress);
+                        return true;
+                }
+                return false;
             }
         });
         root.addView(showRoot, new FrameLayout.LayoutParams(-1, -1));
@@ -82,14 +105,6 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
             startShow();
         } else {
             openSettings();
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (keyguardLock != null) {
-            keyguardLock.disableKeyguard();
         }
     }
 
@@ -105,10 +120,17 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
         bar.setPadding(dp(12), dp(8), dp(8), dp(8));
         bar.setVisibility(View.GONE);
 
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
         infoText = new TextView(this);
         infoText.setTextColor(0xFFEEEEEE);
-        infoText.setTextSize(13);
-        bar.addView(infoText, new LinearLayout.LayoutParams(0, -2, 1f));
+        infoText.setTextSize(15);
+        subText = new TextView(this);
+        subText.setTextColor(0xFFAAAAAA);
+        subText.setTextSize(12);
+        col.addView(infoText);
+        col.addView(subText);
+        bar.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
 
         Button b = new Button(this);
         b.setText("Settings");
@@ -136,24 +158,69 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
         root.addView(errText, lp);
     }
 
-    private void toggleBar() {
-        ui.removeCallbacks(hideBar);
+    /** Middle of the screen: pause and show what is on screen, or resume. */
+    private void togglePause() {
+        if (engine == null) {
+            openSettings();
+            return;
+        }
         if (bar.getVisibility() == View.VISIBLE) {
             bar.setVisibility(View.GONE);
+            engine.resume();
         } else {
+            engine.pause();
             updateInfo();
             bar.setVisibility(View.VISIBLE);
-            ui.postDelayed(hideBar, 6000);
+        }
+    }
+
+    /** Left third goes back, right third goes forward; both work paused or live. */
+    private void tap(float x, int width) {
+        if (width <= 0) {
+            return;
+        }
+        String zone;
+        if (x < width * 0.33f) {
+            zone = "back";
+            step(-1);
+        } else if (x > width * 0.67f) {
+            zone = "forward";
+            step(1);
+        } else {
+            zone = "pause";
+            togglePause();
+        }
+        Log.i("ImmichFrame", "tap x=" + (int) x + "/" + width + " -> " + zone
+                + (engine == null ? " (no engine)" : ""));
+    }
+
+    private void step(int dir) {
+        if (engine == null) {
+            return;
+        }
+        engine.step(dir);
+        if (bar.getVisibility() != View.VISIBLE && engine.isPaused()) {
+            updateInfo();
+            bar.setVisibility(View.VISIBLE);
         }
     }
 
     private void updateInfo() {
+        if (engine != null) {
+            String i = engine.currentInfo();
+            infoText.setText(i.length() == 0 ? "Loading..." : i);
+        }
+        subText.setText(subLine());
+    }
+
+    private String subLine() {
         String album = Cfg.str(this, Cfg.ALBUM_NAME, "");
         if (album.length() == 0) {
             album = "All photos";
         }
         int sec = Cfg.num(this, Cfg.INTERVAL, 5);
-        infoText.setText(album + "  ·  " + sec + "s  ·  " + Cfg.str(this, Cfg.SERVER, ""));
+        return (engine != null && engine.isPaused() ? "PAUSED  ·  " : "")
+                + album + "  ·  " + sec + "s  ·  " + Cfg.str(this, Cfg.SERVER, "");
     }
 
     private void startShow() {
@@ -180,7 +247,7 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
 
     private void openSettings() {
         settingsOpen = true;
-        ui.removeCallbacks(hideBar);
+        ui.removeCallbacks(longPress);
         bar.setVisibility(View.GONE);
         errText.setVisibility(View.GONE);
         if (engine != null) {
@@ -222,6 +289,9 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
             }
             if (bar.getVisibility() == View.VISIBLE) {
                 bar.setVisibility(View.GONE);
+                if (engine != null) {
+                    engine.resume();
+                }
                 return true;
             }
         }
@@ -256,8 +326,11 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
         }
     }
 
-    public void onPhoto(String assetId) {
-        // nothing to do; hook for a future "show filename" overlay
+    public void onPhoto(String info) {
+        if (infoText != null && bar.getVisibility() == View.VISIBLE) {
+            infoText.setText(info);
+            subText.setText(subLine());
+        }
     }
 
     private void showError(String msg) {

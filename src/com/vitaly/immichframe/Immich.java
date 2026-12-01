@@ -201,20 +201,30 @@ public class Immich {
         }
     }
 
-    /** One random candidate: id plus its on-screen size (0 when the server omits it). */
+    /** One random candidate: id, on-screen size (0 when omitted) and what it is called. */
     public static final class Asset {
         public final String id;
         public final int w;
         public final int h;
+        public final String name;
+        public final String when;
 
-        Asset(String id, int w, int h) {
+        Asset(String id, int w, int h, String name, String when) {
             this.id = id;
             this.w = w;
             this.h = h;
+            this.name = name == null || name.length() == 0
+                    ? (id.length() > 8 ? id.substring(0, 8) : id) : name;
+            this.when = when == null ? "" : when;
         }
 
         public boolean sized() {
             return w > 0 && h > 0;
+        }
+
+        /** "IMG_1234.jpg  2019-07-28 05:58" - enough to find the photo in Immich. */
+        public String label() {
+            return when.length() == 0 ? name : name + "   " + when;
         }
     }
 
@@ -252,7 +262,11 @@ public class Immich {
                     w = h;
                     h = t;
                 }
-                out.add(new Asset(id, w, h));
+                // localDateTime is "2019-07-28T05:58:07" - the capture time the user saw.
+                String local = o.optString("localDateTime", "");
+                String when = local.length() >= 16
+                        ? local.substring(0, 10) + " " + local.substring(11, 16) : local;
+                out.add(new Asset(id, w, h, o.optString("originalFileName", ""), when));
             }
         } catch (org.json.JSONException e) {
             throw new IOException("bad random response: " + e.getMessage());

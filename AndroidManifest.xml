@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.vitaly.immichframe"
-    android:versionCode="20"
-    android:versionName="1.19">
+    android:versionCode="21"
+    android:versionName="1.20">
 
     <uses-sdk android:minSdkVersion="16" android:targetSdkVersion="34" />
 
@@ -21,6 +21,7 @@
             android:name=".MainActivity"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
+            android:screenOrientation="landscape"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

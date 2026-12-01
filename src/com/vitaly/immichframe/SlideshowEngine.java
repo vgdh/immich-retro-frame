@@ -31,11 +31,25 @@ public class SlideshowEngine {
     private static final int SHOW_AFTER = 3;
     /** Candidates fetched per round: enough to find a pair even in a mixed album. */
     private static final int POOL = 24;
+    /** How many shown frames the back button can walk through (metadata only). */
+    private static final int MAX_TRAIL = 40;
+
+    /** A finished screen: the composed bitmap plus the assets it was made from. */
+    static final class Frame {
+        final Bitmap bm;
+        final List<Immich.Asset> items;
+
+        Frame(Bitmap bm, List<Immich.Asset> items) {
+            this.bm = bm;
+            this.items = items;
+        }
+    }
 
     public interface Listener {
         void onError(String msg);
 
-        void onPhoto(String assetId);
+        /** Text for the info bar: the file name(s) and capture time of what is on screen. */
+        void onPhoto(String info);
     }
 
     private final FrameLayout host;
@@ -45,7 +59,10 @@ public class SlideshowEngine {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Object lock = new Object();
-    private final ArrayDeque<Bitmap> cache = new ArrayDeque<Bitmap>();
+    private final ArrayDeque<Frame> cache = new ArrayDeque<Frame>();
+    /** Frames already shown, oldest first, so "back" can return to a real photo. */
+    private final List<List<Immich.Asset>> trail = new ArrayList<List<Immich.Asset>>();
+    private int pos = -1;
 
     private volatile boolean running;
     private Thread worker;
@@ -57,6 +74,9 @@ public class SlideshowEngine {
     private int targetH = 1280;
     private final Listener listener;
     private boolean errorShowing;
+    private volatile boolean paused;
+    private volatile boolean stepping;
+    private volatile String info = "";
 
     public SlideshowEngine(FrameLayout host, Listener listener) {
         this.host = host;
@@ -89,6 +109,133 @@ public class SlideshowEngine {
 
     public void setFill(boolean fillScreen) {
         this.fill = fillScreen;
+    }
+
+    /** Freeze the slideshow on the current photo. The prefetch thread keeps one ready. */
+    public void pause() {
+        paused = true;
+        ui.removeCallbacks(tick);
+        Log.i(TAG, "state: paused");
+    }
+
+    public void resume() {
+        paused = false;
+        ui.removeCallbacks(tick);
+        ui.postDelayed(tick, 300);
+        Log.i(TAG, "state: resumed");
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
+
+    /** File name(s) and time of the photo on screen. */
+    public String currentInfo() {
+        return info;
+    }
+
+    /**
+     * Manual step: -1 goes back through what was already shown, +1 goes forward and,
+     * past the newest photo, takes the next prefetched one. Works while paused.
+     */
+    public void step(final int dir) {
+        if (!running || stepping) {
+            return;
+        }
+        List<Immich.Asset> items = null;
+        if (dir < 0) {
+            synchronized (lock) {
+                if (pos <= 0) {
+                    Log.i(TAG, "step back: at the oldest photo");
+                    return;
+                }
+                pos--;
+                items = trail.get(pos);
+            }
+        } else {
+            synchronized (lock) {
+                if (pos >= 0 && pos < trail.size() - 1) {
+                    pos++;
+                    items = trail.get(pos);
+                }
+            }
+            if (items == null) {
+                Frame f = pollFrame();
+                if (f == null) {
+                    Log.i(TAG, "step forward: nothing prefetched yet");
+                    return;
+                }
+                ui.removeCallbacks(tick);
+                show(f, true);
+                if (!paused) {
+                    ui.postDelayed(tick, intervalMs);
+                }
+                return;
+            }
+        }
+        render(items, false);
+    }
+
+    /** Download the photos of one already-seen frame again and put it back on screen. */
+    private void render(final List<Immich.Asset> items, final boolean record) {
+        final boolean only = items.size() < 2;
+        stepping = true;
+        ui.removeCallbacks(tick);
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                Bitmap bm = null;
+                try {
+                    bm = only ? decode(api.preview(items.get(0).id), viewW(), viewH())
+                            : pair(items.get(0), items.get(1));
+                } catch (Exception e) {
+                    Log.w(TAG, "step failed: " + describe(e));
+                }
+                final Bitmap out = bm;
+                ui.post(new Runnable() {
+                    public void run() {
+                        stepping = false;
+                        if (!running) {
+                            recycle(out);
+                            return;
+                        }
+                        if (out != null) {
+                            show(new Frame(out, items), record);
+                        }
+                        if (!paused) {
+                            ui.removeCallbacks(tick);
+                            ui.postDelayed(tick, intervalMs);
+                        }
+                    }
+                });
+            }
+        }, "immich-step");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Push a shown frame onto the trail, dropping any forward branch after a step back. */
+    private void remember(List<Immich.Asset> items) {
+        synchronized (lock) {
+            while (trail.size() > pos + 1) {
+                trail.remove(trail.size() - 1);
+            }
+            trail.add(items);
+            if (trail.size() > MAX_TRAIL) {
+                trail.remove(0);
+            }
+            pos = trail.size() - 1;
+        }
+    }
+
+    private static String describe(List<Immich.Asset> items) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                sb.append("      ");
+            }
+            sb.append(items.get(i).label());
+        }
+        return sb.toString();
     }
 
     public void start(Immich api, String albumId, int intervalMs) {
@@ -130,9 +277,13 @@ public class SlideshowEngine {
         }
         synchronized (lock) {
             while (!cache.isEmpty()) {
-                recycle(cache.pollFirst());
+                recycle(cache.pollFirst().bm);
             }
+            trail.clear();
+            pos = -1;
         }
+        info = "";
+        paused = false;
         front = 0;
     }
 
@@ -149,21 +300,12 @@ public class SlideshowEngine {
     /** UI thread: show the next prefetched bitmap, or retry soon if none is ready. */
     private final Runnable tick = new Runnable() {
         public void run() {
-            if (!running) {
+            if (!running || paused) {
                 return;
             }
-            Bitmap bm = null;
-            synchronized (lock) {
-                bm = cache.pollFirst();
-                if (bm != null) {
-                    lock.notifyAll();
-                }
-            }
-            if (bm != null) {
-                show(bm);
-                if (listener != null) {
-                    listener.onPhoto(null);
-                }
+            Frame f = pollFrame();
+            if (f != null) {
+                show(f, true);
                 ui.postDelayed(this, intervalMs);
             } else {
                 ui.postDelayed(this, 700);
@@ -171,7 +313,26 @@ public class SlideshowEngine {
         }
     };
 
-    private void show(final Bitmap bm) {
+    private Frame pollFrame() {
+        synchronized (lock) {
+            Frame f = cache.pollFirst();
+            if (f != null) {
+                lock.notifyAll();
+            }
+            return f;
+        }
+    }
+
+    private void show(final Frame frame, final boolean record) {
+        final Bitmap bm = frame.bm;
+        info = describe(frame.items);
+        if (record) {
+            remember(frame.items);
+        }
+        Log.i(TAG, "shown: " + info + (paused ? "  [paused]" : ""));
+        if (listener != null) {
+            listener.onPhoto(info);
+        }
         final int nf = 1 - front;
         final ImageView to = views[nf];
         final ImageView from = views[front];
@@ -240,10 +401,13 @@ public class SlideshowEngine {
                         + " frames at " + viewW() + "x" + viewH());
                 for (int f = 0; f < frames.size() && running; f++) {
                     int[] pick = frames.get(f);
+                    List<Immich.Asset> items;
                     Bitmap bm;
                     if (pick.length == 2) {
-                        bm = pair(cands.get(pick[0]), cands.get(pick[1]));
+                        items = java.util.Arrays.asList(cands.get(pick[0]), cands.get(pick[1]));
+                        bm = pair(items.get(0), items.get(1));
                     } else {
+                        items = java.util.Collections.singletonList(cands.get(pick[0]));
                         bm = decode(api.preview(cands.get(pick[0]).id), viewW(), viewH());
                     }
                     if (bm == null) {
@@ -254,7 +418,7 @@ public class SlideshowEngine {
                     boolean kept = false;
                     synchronized (lock) {
                         if (running && cache.size() < PREFETCH) {
-                            cache.addLast(bm);
+                            cache.addLast(new Frame(bm, items));
                             kept = true;
                             lock.notifyAll();
                         }
