@@ -1,0 +1,9 @@
+out/
+*.apk
+*.idsig
+debug.keystore
+*.keystore
+*.jks
+.DS_Store
+.x/
+.github/workflows/

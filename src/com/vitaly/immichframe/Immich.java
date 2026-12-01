@@ -1,0 +1,243 @@
+package com.vitaly.immichframe;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * Minimal Immich REST client: albums, random asset ids, preview JPEG bytes.
+ * Verified against Immich 3.4.2 (filter object) with a fallback to the flat
+ * body used by 1.x servers.
+ */
+public class Immich {
+
+    public static class Album {
+        public final String id;
+        public final String name;
+        public final int count;
+
+        Album(String id, String name, int count) {
+            this.id = id;
+            this.name = name;
+            this.count = count;
+        }
+
+        public String toString() {
+            return name + "  (" + count + ")";
+        }
+    }
+
+    /** HTTP status failure, message is short and safe to show on screen. */
+    public static class Http extends IOException {
+        public final int code;
+
+        Http(int code, String body) {
+            super(code == 0 ? body : "HTTP " + code + (body == null || body.length() == 0
+                    ? "" : " " + cut(body, 140)));
+            this.code = code;
+        }
+    }
+
+    private static String cut(String s, int n) {
+        s = s.replace('\n', ' ').replace('\r', ' ').trim();
+        return s.length() <= n ? s : s.substring(0, n) + "...";
+    }
+
+    private final String base;
+    private final String key;
+
+    public Immich(String server, String key) throws MalformedURLException {
+        String b = server == null ? "" : server.trim();
+        while (b.endsWith("/")) {
+            b = b.substring(0, b.length() - 1);
+        }
+        if (!b.startsWith("http://") && !b.startsWith("https://")) {
+            b = "http://" + b;
+        }
+        this.base = b;
+        this.key = key == null ? "" : key.trim();
+        new URL(this.base); // fail fast on a malformed address
+    }
+
+    public String getBase() {
+        return base;
+    }
+
+    private HttpURLConnection open(String path, String method) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(base + path).openConnection();
+        c.setRequestMethod(method);
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(25000);
+        c.setUseCaches(false);
+        c.setInstanceFollowRedirects(false);
+        c.setRequestProperty("x-api-key", key);
+        c.setRequestProperty("User-Agent", "ImmichFrame/1.0");
+        return c;
+    }
+
+    private static String slurpString(InputStream in) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            bo.write(buf, 0, n);
+        }
+        in.close();
+        return bo.toString("UTF-8");
+    }
+
+    private static byte[] slurpBytes(InputStream in) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            bo.write(buf, 0, n);
+        }
+        in.close();
+        return bo.toByteArray();
+    }
+
+    private String readText(HttpURLConnection c) throws IOException {
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        String body = "";
+        if (in != null) {
+            try {
+                body = slurpString(in);
+            } catch (IOException e) {
+                // Android 4.x often fails reading an error stream; keep the status code.
+                body = "";
+            }
+        }
+        c.disconnect();
+        if (code >= 400) {
+            throw new Http(code, body);
+        }
+        return body;
+    }
+
+    public String get(String path) throws IOException {
+        HttpURLConnection c = open(path, "GET");
+        c.setRequestProperty("Accept", "application/json");
+        return readText(c);
+    }
+
+    public String post(String path, String json) throws IOException {
+        HttpURLConnection c = open(path, "POST");
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setRequestProperty("Accept", "application/json");
+        byte[] payload = json.getBytes("UTF-8");
+        c.setFixedLengthStreamingMode(payload.length);
+        OutputStream out = c.getOutputStream();
+        out.write(payload);
+        out.flush();
+        out.close();
+        return readText(c);
+    }
+
+    /** GET /api/server/ping -> "pong" */
+    public String ping() throws IOException {
+        return get("/api/server/ping");
+    }
+
+    /** GET /api/albums, sorted by name. */
+    public List<Album> albums() throws IOException {
+        List<Album> out = new ArrayList<Album>();
+        try {
+            JSONArray arr = new JSONArray(get("/api/albums"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                out.add(new Album(o.optString("id"), o.optString("albumName", "album"),
+                        o.optInt("assetCount", 0)));
+            }
+        } catch (org.json.JSONException e) {
+            throw new IOException("bad album list: " + e.getMessage());
+        }
+        Collections.sort(out, new Comparator<Album>() {
+            public int compare(Album a, Album b) {
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+        return out;
+    }
+
+    private static JSONArray items(String body) throws IOException {
+        try {
+            String t = body.trim();
+            if (t.startsWith("[")) {
+                return new JSONArray(t);
+            }
+            JSONObject o = new JSONObject(t);
+            JSONArray a = o.optJSONArray("assets");
+            if (a != null) {
+                return a;
+            }
+            a = o.optJSONArray("items");
+            return a == null ? new JSONArray() : a;
+        } catch (Exception e) {
+            throw new IOException("unexpected response: " + cut(body, 100));
+        }
+    }
+
+    /**
+     * POST /api/search/random -> random image asset ids.
+     * Immich 3.x wants filters inside "filter"; 1.x used flat keys, hence the retry.
+     */
+    public List<String> randomIds(int size, String albumId) throws IOException {
+        String filter = albumId == null || albumId.length() == 0
+                ? "{\"type\":{\"eq\":\"IMAGE\"}}"
+                : "{\"type\":{\"eq\":\"IMAGE\"},\"albumIds\":{\"any\":[\"" + albumId + "\"]}}";
+        String modern = "{\"size\":" + size + ",\"filter\":" + filter + "}";
+        String body;
+        try {
+            body = post("/api/search/random", modern);
+        } catch (Http e) {
+            String flat = albumId == null || albumId.length() == 0
+                    ? "{\"size\":" + size + ",\"type\":\"IMAGE\"}"
+                    : "{\"size\":" + size + ",\"type\":\"IMAGE\",\"albumIds\":[\"" + albumId + "\"]}";
+            body = post("/api/search/random", flat);
+        }
+        JSONArray arr = items(body);
+        List<String> ids = new ArrayList<String>();
+        try {
+            for (int i = 0; i < arr.length(); i++) {
+                ids.add(arr.getJSONObject(i).getString("id"));
+            }
+        } catch (org.json.JSONException e) {
+            throw new IOException("bad random response: " + e.getMessage());
+        }
+        return ids;
+    }
+
+    /** GET /api/assets/{id}/thumbnail?size=preview -> JPEG bytes (1440px long side on 3.4.2). */
+    public byte[] preview(String id) throws IOException {
+        HttpURLConnection c = open("/api/assets/" + id + "/thumbnail?size=preview", "GET");
+        int code = c.getResponseCode();
+        String ct = c.getContentType();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        byte[] bytes = in == null ? new byte[0] : slurpBytes(in);
+        c.disconnect();
+        if (code >= 400) {
+            throw new Http(code, "thumbnail");
+        }
+        if (bytes.length == 0) {
+            throw new Http(0, "empty thumbnail");
+        }
+        if (ct != null && ct.toLowerCase().indexOf("json") >= 0) {
+            throw new Http(0, "server returned json instead of an image");
+        }
+        return bytes;
+    }
+}
