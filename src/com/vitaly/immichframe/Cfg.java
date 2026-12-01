@@ -35,9 +35,9 @@ public final class Cfg {
         return sp(c).getBoolean(k, def);
     }
 
-    public static void save(Context c, String server, String key, String albumId, String albumName,
+    public static boolean save(Context c, String server, String key, String albumId, String albumName,
                             int interval, boolean fill, boolean boot) {
-        sp(c).edit()
+        return sp(c).edit()
                 .putString(SERVER, server == null ? "" : server.trim())
                 .putString(KEY, key == null ? "" : key.trim())
                 .putString(ALBUM_ID, albumId == null ? "" : albumId)

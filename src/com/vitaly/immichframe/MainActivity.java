@@ -255,13 +255,13 @@ public class MainActivity extends Activity implements SlideshowEngine.Listener {
             engine = null;
         }
         showRoot.removeAllViews();
-        if (settings == null) {
-            settings = new SettingsScreen(this, new SettingsScreen.Done() {
-                public void onDone() {
-                    closeSettings();
-                }
-            });
-        }
+        // A fresh form every time: a cached one keeps the text it was built with, so a
+        // changed and saved value would come back as the old one on the next open.
+        settings = new SettingsScreen(this, new SettingsScreen.Done() {
+            public void onDone() {
+                closeSettings();
+            }
+        });
         if (settings.root.getParent() != null) {
             ((FrameLayout) settings.root.getParent()).removeView(settings.root);
         }

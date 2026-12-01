@@ -118,8 +118,26 @@ public class Immich {
         return bo.toByteArray();
     }
 
+    /**
+     * getResponseCode(), except that a 401 without a WWW-Authenticate header makes
+     * Android 4.x throw "No authentication challenges found" instead of returning 401;
+     * that is just a rejected API key, so report it as one.
+     */
+    static int status(HttpURLConnection c) throws IOException {
+        try {
+            return c.getResponseCode();
+        } catch (IOException e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (m.indexOf("authentication challenges") >= 0) {
+                c.disconnect();
+                throw new Http(401, "no challenge");
+            }
+            throw e;
+        }
+    }
+
     private String readText(HttpURLConnection c) throws IOException {
-        int code = c.getResponseCode();
+        int code = status(c);
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         String body = "";
         if (in != null) {
@@ -287,7 +305,7 @@ public class Immich {
     /** GET /api/assets/{id}/thumbnail?size=preview -> JPEG bytes (1440px long side on 3.4.2). */
     public byte[] preview(String id) throws IOException {
         HttpURLConnection c = open("/api/assets/" + id + "/thumbnail?size=preview", "GET");
-        int code = c.getResponseCode();
+        int code = status(c);
         String ct = c.getContentType();
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         byte[] bytes = in == null ? new byte[0] : slurpBytes(in);

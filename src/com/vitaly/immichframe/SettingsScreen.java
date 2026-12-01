@@ -3,8 +3,12 @@ package com.vitaly.immichframe;
 import android.app.Activity;
 import android.content.Context;
 import android.text.InputType;
+import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -31,6 +35,9 @@ public class SettingsScreen {
     private final Done done;
     private final float d;
 
+    private static final String TAG = "ImmichFrame";
+
+    private ScrollView sc;
     private EditText etServer;
     private EditText etKey;
     private EditText etInterval;
@@ -86,7 +93,7 @@ public class SettingsScreen {
     }
 
     private View build() {
-        ScrollView sc = new ScrollView(act);
+        sc = new ScrollView(act);
         sc.setBackgroundColor(0xFF000000);
         LinearLayout form = new LinearLayout(act);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -106,6 +113,29 @@ public class SettingsScreen {
         sub.setPadding(0, dp(2), 0, dp(6));
         form.addView(sub);
 
+        // Save sits above the fields: with the keyboard up it covers everything below
+        // ~y300 on this 720p panel, so a footer button hides exactly when it is needed.
+        LinearLayout actions = new LinearLayout(act);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, dp(2), 0, 0);
+        actions.addView(button("Save and start", new View.OnClickListener() {
+            public void onClick(View v) {
+                save();
+            }
+        }));
+        actions.addView(button("Test connection", new View.OnClickListener() {
+            public void onClick(View v) {
+                test();
+            }
+        }));
+        form.addView(actions);
+
+        tvStatus = new TextView(act);
+        tvStatus.setTextSize(12);
+        tvStatus.setTextColor(0xFF88CC88);
+        tvStatus.setPadding(0, dp(2), 0, dp(2));
+        form.addView(tvStatus);
+
         // Row 1: server and API key side by side.
         LinearLayout r1 = new LinearLayout(act);
         r1.setOrientation(LinearLayout.HORIZONTAL);
@@ -121,6 +151,9 @@ public class SettingsScreen {
         col2.addView(label("API key (Account settings -> API keys)"));
         etKey = field("x-api-key value", Cfg.str(act, Cfg.KEY, ""),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        etKey.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        etKey.setOnEditorActionListener(doneOnIme());
+        etKey.setOnFocusChangeListener(focusLog("key"));
         col2.addView(etKey, new LinearLayout.LayoutParams(-1, dp(42)));
         LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, -2, 1f);
         half.rightMargin = dp(8);
@@ -142,9 +175,18 @@ public class SettingsScreen {
         spAlbums = new Spinner(act);
         names.add("All photos");
         ids.add("");
+        // A fresh form has no album list, so open on the album actually in use instead of
+        // a misleading "All photos". Its name is all we need as a stand-in for the entry.
+        String savedId = Cfg.str(act, Cfg.ALBUM_ID, "");
+        String savedName = Cfg.str(act, Cfg.ALBUM_NAME, "");
+        if (savedId.length() > 0 && savedName.length() > 0) {
+            names.add(savedName);
+            ids.add(savedId);
+        }
         adapter = new ArrayAdapter<String>(act, android.R.layout.simple_spinner_item, names);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spAlbums.setAdapter(adapter);
+        spAlbums.setSelection(names.size() - 1);
         LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
         spinLp.leftMargin = dp(10);
         r2.addView(spAlbums, spinLp);
@@ -156,6 +198,9 @@ public class SettingsScreen {
         r2.addView(every);
         etInterval = field("5", String.valueOf(Cfg.num(act, Cfg.INTERVAL, 5)),
                 InputType.TYPE_CLASS_NUMBER);
+        etInterval.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        etInterval.setOnEditorActionListener(doneOnIme());
+        etInterval.setOnFocusChangeListener(focusLog("interval"));
         r2.addView(etInterval, new LinearLayout.LayoutParams(dp(64), dp(42)));
         TextView secs = new TextView(act);
         secs.setText("s");
@@ -185,34 +230,6 @@ public class SettingsScreen {
         r3.addView(cbBoot, new LinearLayout.LayoutParams(0, -2, 1f));
         form.addView(r3);
 
-        tvStatus = new TextView(act);
-        tvStatus.setTextSize(11);
-        tvStatus.setTextColor(0xFF88CC88);
-        tvStatus.setPadding(0, dp(4), 0, 0);
-        form.addView(tvStatus);
-
-        LinearLayout actions = new LinearLayout(act);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setPadding(0, dp(6), 0, 0);
-        actions.addView(button("Test connection", new View.OnClickListener() {
-            public void onClick(View v) {
-                test();
-            }
-        }));
-        actions.addView(button("Save and start", new View.OnClickListener() {
-            public void onClick(View v) {
-                save();
-            }
-        }));
-        form.addView(actions);
-
-        TextView hint = new TextView(act);
-        hint.setText("Tap the slideshow for the toolbar, long-press it to come back here.");
-        hint.setTextColor(0xFF777777);
-        hint.setTextSize(10);
-        hint.setPadding(0, dp(6), 0, 0);
-        form.addView(hint);
-
         sc.setFillViewport(false);
         sc.addView(form, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
@@ -231,6 +248,28 @@ public class SettingsScreen {
                 tvStatus.setText(msg);
             }
         });
+    }
+
+    /**
+     * A save that cannot proceed: hide the keyboard and scroll back to the top, so the
+     * reason is on screen. Without this the viewport stays where the keyboard pushed it
+     * and the user is left looking at the interval row with no idea why nothing happened.
+     */
+    private void warn(String msg) {
+        hideKeyboard();
+        setStatus(msg, false);
+        if (sc != null) {
+            sc.fullScroll(View.FOCUS_UP);
+        }
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager)
+                act.getSystemService(Context.INPUT_METHOD_SERVICE);
+        View focus = act.getCurrentFocus();
+        if (imm != null && focus != null) {
+            imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+        }
     }
 
     private void loadAlbums() {
@@ -253,7 +292,14 @@ public class SettingsScreen {
                         }
                     });
                 } catch (Exception e) {
-                    setStatus("albums: " + e.getMessage(), false);
+                    // Never touch views off the UI thread: this used to kill the app
+                    // whenever an album load failed.
+                    final String msg = "albums: " + e.getMessage();
+                    act.runOnUiThread(new Runnable() {
+                        public void run() {
+                            warn(msg);
+                        }
+                    });
                 }
             }
         }, "immich-albums").start();
@@ -295,15 +341,51 @@ public class SettingsScreen {
         }, "immich-test").start();
     }
 
+    private View.OnFocusChangeListener focusLog(final String name) {
+        return new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean hasFocus) {
+                Log.i(TAG, "focus: " + name + "=" + hasFocus);
+            }
+        };
+    }
+
+    /**
+     * The keyboard's action key saves too: on a 720p screen it is the obvious way out.
+     * Take every action an IME might send as "go" - a phone keyboard that answers with
+     * NEXT (or a bare ENTER, down or up) must not slide focus into the interval field.
+     */
+    private TextView.OnEditorActionListener doneOnIme() {
+        return new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                Log.i(TAG, "ime: field=" + (v == etInterval ? "interval" : "key")
+                        + " action=" + actionId + " event=" + (event == null ? "null"
+                        : (event.getAction() == KeyEvent.ACTION_DOWN ? "down" : "up")
+                        + "/" + event.getKeyCode()));
+                boolean done = actionId == EditorInfo.IME_ACTION_DONE
+                        || actionId == EditorInfo.IME_ACTION_NEXT
+                        || actionId == EditorInfo.IME_ACTION_GO
+                        || actionId == EditorInfo.IME_ACTION_SEND
+                        || actionId == EditorInfo.IME_ACTION_SEARCH
+                        || actionId == EditorInfo.IME_ACTION_UNSPECIFIED && event == null
+                        || event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER;
+                if (done) {
+                    save();
+                    return true;
+                }
+                return false;
+            }
+        };
+    }
+
     private void save() {
         String server = etServer.getText().toString().trim();
         String key = etKey.getText().toString().trim();
         if (server.length() < 8) {
-            setStatus("Enter the server address, e.g. http://immich.local:2283", false);
+            warn("Enter the server address, e.g. http://immich.local:2283");
             return;
         }
         if (key.length() < 8) {
-            setStatus("Enter the API key", false);
+            warn("Enter the API key");
             return;
         }
         int sec = 5;
@@ -333,10 +415,14 @@ public class SettingsScreen {
         try {
             new Immich(server, key); // validate the address shape
         } catch (Exception e) {
-            setStatus("Bad address: " + e.getMessage(), false);
+            warn("Bad address: " + e.getMessage());
             return;
         }
-        Cfg.save(act, server, key, albumId, albumName, sec, cbFill.isChecked(), cbBoot.isChecked());
+        if (!Cfg.save(act, server, key, albumId, albumName, sec, cbFill.isChecked(), cbBoot.isChecked())) {
+            warn("Could not write settings - storage problem?");
+            return;
+        }
+        hideKeyboard();
         done.onDone();
     }
 
