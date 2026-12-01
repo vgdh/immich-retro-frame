@@ -6,4 +6,3 @@ debug.keystore
 *.jks
 .DS_Store
 .x/
-.github/workflows/
