@@ -25,14 +25,16 @@ Built for hardware that modern web-based frames refuse to run on: the reference 
 
 Modern Immich front-ends (and Immich Kiosk) ship ES2015+ bundles - `const`, arrow functions,
 `Proxy`, CSS `@layer` - which the Android 4.x WebView (WebKit 534) cannot parse. Asset loading
-fails too: the phone has no ISRG Root X1, so HTTPS to a Let's Encrypt-backed host is impossible.
-Speaking HTTP in Java removes both problems; only JPEG plus a little JSON crosses the wire.
+fails too: the WebView's trust store is the frozen 2012 one, so HTTPS to a Let's Encrypt host is
+impossible *there*. Fetching the same photos in Java removes both problems - the app brings its own
+trust anchors (see [HTTPS](#https)) and only JPEG plus a little JSON crosses the wire.
 
 ## Requirements
 
 - Android 4.1+ (API 16). Tested on Android 4.2.1 / API 17.
-- Immich reachable over **plain HTTP** on the LAN (`http://host:port`), plus an API key with
-  read access to the album (`Account Settings -> API Keys`).
+- Immich at an address the phone can reach - `https://immich.example.com` or plain
+  `http://host:port` on the LAN - plus an API key with read access to the album
+  (`Account Settings -> API Keys`).
 - Build machine: JDK 8+, Android SDK with `build-tools;34.0.0`, `platforms;android-34`,
   `platforms;android-16`.
 
@@ -57,7 +59,7 @@ Versioning: the major stays at **1** and only the minor iterates (1.8, 1.9, 1.10
 
 ## Install
 
-Prebuilt APK: [releases](https://github.com/vgdh/immich-retro-frame/releases/latest) (`immich-frame-1.10.apk`, debug-signed).
+Prebuilt APK: [releases](https://github.com/vgdh/immich-retro-frame/releases/latest) (`immich-frame-1.13.apk`, debug-signed).
 
 ```sh
 adb install -r -f immich-frame-<version>.apk
