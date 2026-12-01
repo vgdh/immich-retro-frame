@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.vitaly.immichframe"
-    android:versionCode="27"
-    android:versionName="1.26">
+    android:versionCode="28"
+    android:versionName="1.27">
 
     <uses-sdk android:minSdkVersion="16" android:targetSdkVersion="34" />
 
@@ -22,7 +22,6 @@
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
             android:windowSoftInputMode="adjustResize"
-            android:screenOrientation="landscape"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

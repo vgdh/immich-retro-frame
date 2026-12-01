@@ -30,9 +30,11 @@ Built for hardware that modern web-based frames refuse to run on: the reference 
 - **Crossfade** between photos, configurable interval (default 5 s)
 - **On-device settings** - server address, API key, album picker, interval, fill/crop, autostart
 - **Autostart after boot** via `BOOT_COMPLETED`
-- **Locked landscape, keeps the screen on** - a photo frame should not rotate, and the
-  activity is pinned to landscape (`screenOrientation="landscape"`), which also stops the
-  first composite being composed for a portrait window on a cold start. It draws over the
+- **Follows the device orientation, keeps the screen on** - the layout adapts to a wide or
+  tall window (pairs sit side by side on a landscape frame and stack on a portrait one), and
+  `configChanges` keeps the activity alive across a rotation instead of restarting it. The
+  photo already on screen keeps its old composite until the next tick (a few seconds), so it
+  can look wrongly cropped right after turning the phone. It draws over the
   4.x keyguard with `FLAG_SHOW_WHEN_LOCKED` and deliberately does *not* use
   `FLAG_DISMISS_KEYGUARD`/`KeyguardLock`: on 4.x the window that dismisses the keyguard
   swallows the dismissing touch, which made the first tap after a start do nothing.
