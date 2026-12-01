@@ -1,7 +1,5 @@
 # Immich Retro Frame
 
-[![build](https://github.com/vgdh/immich-retro-frame/actions/workflows/build.yml/badge.svg)](https://github.com/vgdh/immich-retro-frame/actions/workflows/build.yml)
-
 Turn an **old Android phone into a photo frame** fed by your own [Immich](https://immich.app) server.
 
 No WebView, no kiosk mode, no device admin, no lock task. A small native app pulls album photos
@@ -52,6 +50,8 @@ Versioning: the major stays at **1** and only the minor iterates (1.8, 1.9, 1.10
 `versionCode` increments by one per build. Both are read from `AndroidManifest.xml`.
 
 ## Install
+
+Prebuilt APK: [releases](https://github.com/vgdh/immich-retro-frame/releases/latest) (`immich-frame-1.10.apk`, debug-signed).
 
 ```sh
 adb install -r -f immich-frame-<version>.apk
